@@ -7,11 +7,17 @@ services:
     volumes:
       - mongo-airport-data:/data/db
 
-  redis-cache:
+  redis-geo:
     image: redis:latest
-    container_name: aeropuerto-redis
+    container_name: aeropuerto-redis-geo
     ports:
       - "6379:6379"
+
+  redis-pop:
+    image: redis:latest
+    container_name: aeropuerto-redis-pop
+    ports:
+      - "6380:6379"
 
   backend:
     build: ./backend
@@ -22,10 +28,11 @@ services:
       - ./backend:/app
     depends_on:
       - mongo-db
-      - redis-cache
+      - redis-geo
+      - redis-pop
 
   frontend:
-    build: 
+    build:
       context: ./frontend
       dockerfile: Dockerfile
     container_name: aeropuerto-frontend

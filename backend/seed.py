@@ -1,70 +1,60 @@
-import json
+﻿import json
 from pymongo import MongoClient
 import redis
 
 def importar_datos():
-    print("Iniciando importación masiva analizando bloques de objetos...")
-    
-    # 1. Conexiones
+    print("Iniciando importación de aeropuertos en MongoDB y Redis...")
+
     mongo_client = MongoClient('mongodb://mongo-db:27017/')
     db = mongo_client.airport_db
     collection = db.airports
-    
-    redis_client = redis.Redis(host='redis-cache', port=6379, decode_responses=True)
-    
-    # Limpieza previa
-    collection.delete_many({})
-    redis_client.delete('airports-geo')
-    redis_client.delete('airport_popularity')
-    
-    aeropuertos_a_insertar = []
 
-    # 2. Leer todo el contenido y extraer los JSON independientes
+    redis_geo = redis.Redis(host='redis-geo', port=6379, decode_responses=True)
+    redis_pop = redis.Redis(host='redis-pop', port=6379, decode_responses=True)
+
+    collection.delete_many({})
+    redis_geo.delete('airports-geo')
+    redis_pop.delete('airport_popularity')
+
     try:
         with open('airports.json', 'r', encoding='utf-8') as f:
             contenido = f.read()
-
-        # Usamos un decodificador iterativo nativo de Python para cazar objetos sueltos
-        decoder = json.JSONDecoder()
-        posicion = 0
-        contenido_limpio = contenido.strip()
         
-        while posicion < len(contenido_limpio):
-            # Buscamos el próximo inicio de un objeto JSON
-            try:
-                # Quitamos espacios en blanco previos
-                while posicion < len(contenido_limpio) and contenido_limpio[posicion].isspace():
-                    posicion += 1
-                
-                if posicion >= len(contenido_limpio):
-                    break
-                
-                # Intentamos decodificar el objeto que arranca en la posición actual
-                data, indice_final = decoder.raw_decode(contenido_limpio, posicion)
-                posicion = indice_final
-                
-                # Validamos y agregamos el objeto obtenido
-                if 'iata_faa' in data and data['iata_faa']:
-                    aeropuertos_a_insertar.append(data)
-                    
-                    # Carga en Redis GEO (Longitud, Latitud, Miembro)
-                    redis_client.geoadd('airports-geo', (float(data['lng']), float(data['lat']), data['iata_faa']))
-                    
-            except json.JSONDecodeError:
-                # Si hay algún caracter extraño o coma entre objetos, avanzamos uno y seguimos
-                posicion += 1
-            except Exception as e:
-                posicion += 1
+        # Reemplazar saltos de línea y espacios
+        contenido = contenido.replace('\n', '').replace('   ', '').replace('  ', '')
+        
+        # Agregar comas entre objetos JSON: }{ -> },{
+        contenido = contenido.replace('}{', '},{')
+        
+        # Envolverlo en un array
+        if not contenido.strip().startswith('['):
+            contenido = '[' + contenido + ']'
+        
+        registros = json.loads(contenido)
 
-        # 3. Guardar en bloque dentro de MongoDB
+        aeropuertos_a_insertar = []
+        for data in registros:
+            if not data or 'iata_faa' not in data or not data.get('iata_faa'):
+                continue
+            try:
+                lat = float(data['lat'])
+                lng = float(data['lng'])
+            except (TypeError, ValueError):
+                continue
+
+            aeropuertos_a_insertar.append(data)
+            redis_geo.geoadd('airports-geo', (lng, lat, data['iata_faa']))
+
         if aeropuertos_a_insertar:
             collection.insert_many(aeropuertos_a_insertar)
-            print(f"\n¡Éxito total! Se procesaron y cargaron {len(aeropuertos_a_insertar)} aeropuertos en MongoDB y Redis GEO.")
+            print(f"Cargados {len(aeropuertos_a_insertar)} aeropuertos en MongoDB y Redis GEO.")
         else:
-            print("\nError: No se pudieron extraer registros válidos del archivo.")
+            print("No se encontraron aeropuertos válidos para cargar.")
 
+    except json.JSONDecodeError:
+        print("Error: el archivo airports.json no es JSON válido.")
     except Exception as e:
-        print(f"\nError crítico al leer el archivo: {e}")
+        print(f"Error crítico al leer el archivo: {e}")
 
 if __name__ == '__main__':
     importar_datos()
