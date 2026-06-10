@@ -1,0 +1,38 @@
+services:
+  mongo-db:
+    image: mongo:latest
+    container_name: aeropuerto-mongo
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo-airport-data:/data/db
+
+  redis-cache:
+    image: redis:latest
+    container_name: aeropuerto-redis
+    ports:
+      - "6379:6379"
+
+  backend:
+    build: ./backend
+    container_name: aeropuerto-backend
+    ports:
+      - "5000:5000"
+    volumes:
+      - ./backend:/app
+    depends_on:
+      - mongo-db
+      - redis-cache
+
+  frontend:
+    build: 
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: aeropuerto-frontend
+    ports:
+      - "8080:80"
+    depends_on:
+      - backend
+
+volumes:
+  mongo-airport-data:
